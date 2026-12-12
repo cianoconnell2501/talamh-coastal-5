@@ -1,0 +1,33 @@
+name: Check published walkthrough
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/check-pages.yml'
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm public access and compare the seven published files with the tested build
+        shell: bash
+        run: |
+          set -euo pipefail
+          base='https://cianoconnell2501.github.io/talamh-coastal-5/'
+          while read -r filename expected; do
+            url="$base$filename"
+            if [[ "$filename" == index.html ]]; then url="$base"; fi
+            curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 40 --proto '=https' "$url" -o "$filename"
+            actual=$(git hash-object "$filename")
+            test "$actual" = "$expected"
+            echo "OK $filename"
+          done <<'EXPECTED'
+          coast-1.bin 488d653e22b118356d43df9f1556fc8f9a9cdf7d
+          coast-2.bin 83ec91d28dd1682521559d99ca9c1bc3bb3e571b
+          coast-3.bin 227501128b7dccee263d251c4c19a9d6d6b41f25
+          coast-4.bin 5e5747d349cb32bdcdfd7d17fb3bc25ebb113615
+          coast-5.bin caf1305c6dbcc08ab03bd1d5ef0743544f913a8e
+          coast-6.bin aa94e1f1d05f199b6907797eb88a4ea1904a20b0
+          index.html e28a183b0035c7b2d204e7d365c0c06262c8c26e
+          EXPECTED
