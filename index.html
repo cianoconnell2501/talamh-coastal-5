@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en-IE"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex, nofollow, noarchive, nosnippet">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="data:,">
+<title>Talamh 3D · Coastal walkthrough</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f4ee;color:#153e38;font:16px/1.5 system-ui,sans-serif;display:grid;min-height:100vh;min-height:100svh;place-items:center}
+main{width:min(90%,420px);text-align:center;padding:32px 12px}
+svg{display:block;width:92px;margin:0 auto 15px}
+.brand{text-transform:uppercase;letter-spacing:.24em;font-size:13px;font-weight:650}
+h1{font:normal clamp(27px,6.6vw,36px)/1.1 Georgia,serif;margin:23px 0}
+p{color:#425d55;font-size:15px;margin:.9rem 0}
+.track{height:4px;width:86%;background:#dfdfd4;margin:28px auto 16px;border-radius:4px;overflow:hidden}
+#load{height:100%;width:0;background:#2c6356;transition:width .25s ease}
+small{font-size:13px;color:#57716b}button{background:#154c40;color:white;border:0;border-radius:6px;padding:12px 24px;font:inherit;cursor:pointer}
+</style></head>
+<body><main>
+<svg viewBox="0 0 110 64" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">
+<path d="M7 45 38 14 67 43 M21 33v19h41V40 M31 52V36h14v16 M51 23h21l18 19H68 M84 42v10H62 M5 56Q27 48 53 56T105 55"/><path d="M74 12a8 8 0 0 1 16 7" stroke="#ad794c"/>
+</svg>
+<div class="brand">Talamh 3D</div><h1>Coastal walkthrough</h1>
+<p id="status" role="status">Preparing your walkthrough…</p>
+<div class="track" id="track"><div id="load"></div></div><small id="meter"></small>
+<button hidden id="retry" onclick="location.reload()">Try again</button>
+<noscript>Enable JavaScript to walk through this home.</noscript>
+</main><script>
+(async()=>{
+ const $=s=>document.getElementById(s),say=t=>{$('status').textContent=t};
+ function stop(t,again){say(t);$('track').hidden=true;$('meter').hidden=true;$('retry').hidden=!again;}
+ const code=location.hash.slice(1).split('&')[0];
+ if(!/^[a-zA-Z0-9_-]{43}$/.test(code)){
+  stop('Use the complete link from Talamh 3D to open this home. Include everything after the # sign.',false);return;
+ }
+ if(!window.crypto?.subtle||!window.DecompressionStream){stop('Please open the link in an up-to-date version of Chrome, Safari, Edge or Firefox.',false);return}
+ const files=[["coast-1.bin", 5826865], ["coast-2.bin", 5826866], ["coast-3.bin", 5826866], ["coast-4.bin", 5826866], ["coast-5.bin", 5826866], ["coast-6.bin", 5826866]],sizes=files.map(()=>0),sum=files.reduce((s,f)=>s+f[1],0),buffers=[];
+ const update=()=>{const n=sizes.reduce((a,b)=>a+b,0);$('load').style.width=(n/sum*99)+'%';$('meter').textContent=(n/1e6).toFixed(1)+' of '+(sum/1e6).toFixed(1)+' MB'};
+ try{
+  const k=Uint8Array.from(atob(code.replace(/-/g,'+').replace(/_/g,'/')+'='),c=>c.charCodeAt(0));
+  const key=await crypto.subtle.importKey('raw',k,'AES-GCM',false,['decrypt']);k.fill(0);
+  say('Loading the house and coastal site…');update();
+  async function part(i){
+   const [file,size]=files[i];
+   for(let j=0;j<3;j++){
+    const ac=new AbortController();let timeout;
+    const reset=()=>{clearTimeout(timeout);timeout=setTimeout(()=>ac.abort(),45000)};
+    try{
+     reset();const r=await fetch(file,{signal:ac.signal,cache:j?'reload':'default',credentials:'omit',referrerPolicy:'no-referrer'});
+     if(!r.ok)throw Error('Missing part');
+     const reader=r.body.getReader(),data=new Uint8Array(size);
+     sizes[i]=0;
+     for(;;){const {done,value}=await reader.read();if(done)break;reset();data.set(value,sizes[i]);sizes[i]+=value.length;update()}
+     if(sizes[i]!==size)throw Error('Incomplete file');
+     buffers[i]=await crypto.subtle.decrypt({name:'AES-GCM',iv:data.subarray(0,12),additionalData:new TextEncoder().encode(file)},key,data.subarray(12));return
+    }catch(error){if(j===2||error.name==='OperationError')throw error;await new Promise(r=>setTimeout(r,500*(j+1)))}
+    finally{clearTimeout(timeout)}
+   }
+  }
+  let next=0;
+  async function worker(){while(next<files.length)await part(next++)}
+  await Promise.all([worker(),worker(),worker()]);
+  say('Opening the 3D viewer…');$('meter').textContent='Preparing materials and lighting';$('load').style.width='100%';
+  const pipe=new Blob(buffers).stream().pipeThrough(new DecompressionStream('gzip'));
+  buffers.length=0;
+  const html=await new Response(pipe).text();
+  if(!html.startsWith('<!DOCTYPE html>'))throw Error('Unexpected format');
+  const viewer=html.replace('url.hash=new URLSearchParams({view:',"url.hash=location.hash.slice(1).split('&')[0]+'&'+new URLSearchParams({view:");
+  document.open();document.write(viewer);document.close();
+ }catch(e){if($('track'))stop(e.name==='OperationError'?'This link could not unlock the home. Open the full original link.':'The walkthrough did not finish loading. Check your connection and try again.',e.name!=='OperationError')}
+})();
+</script></body></html>
