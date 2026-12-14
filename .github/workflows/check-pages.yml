@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Confirm public access and compare the seven published files with the tested build
+      - name: Confirm public access and compare the published files and fresh entry URL with the tested build
         shell: bash
         run: |
           set -euo pipefail
@@ -35,4 +35,5 @@ jobs:
           coast-5.bin caf1305c6dbcc08ab03bd1d5ef0743544f913a8e
           coast-6.bin aa94e1f1d05f199b6907797eb88a4ea1904a20b0
           index.html 2a491288254dc08ddef78b783b6c25c6a2e4d9d8
+          index.html?v=2a491288 2a491288254dc08ddef78b783b6c25c6a2e4d9d8
           EXPECTED
