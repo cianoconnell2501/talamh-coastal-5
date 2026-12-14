@@ -22,7 +22,7 @@ jobs:
             for attempt in {1..18}; do
               curl --fail --silent --show-error --retry 2 --retry-all-errors --max-time 40 --proto '=https' "$url" -o "$filename"
               actual=$(git hash-object "$filename")
-              if [[ "$actual" == "$expected" || "$filename" != index.html ]]; then break; fi
+              if [[ "$actual" == "$expected" || "$filename" != index.html* ]]; then break; fi
               sleep 8
             done
             test "$actual" = "$expected"
@@ -34,6 +34,6 @@ jobs:
           coast-4.bin 5e5747d349cb32bdcdfd7d17fb3bc25ebb113615
           coast-5.bin caf1305c6dbcc08ab03bd1d5ef0743544f913a8e
           coast-6.bin aa94e1f1d05f199b6907797eb88a4ea1904a20b0
-          index.html 2a491288254dc08ddef78b783b6c25c6a2e4d9d8
-          index.html?v=2a491288 2a491288254dc08ddef78b783b6c25c6a2e4d9d8
+          index.html 8ce09e41f77d8cd2447b693162512b4d52e690ed
+          index.html?v=8ce09e41 8ce09e41f77d8cd2447b693162512b4d52e690ed
           EXPECTED

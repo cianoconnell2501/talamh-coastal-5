@@ -95,6 +95,162 @@ window.addEventListener('hashchange',refreshSharedView);
    screen.classList.add('t3d-failed');screen.setAttribute('role','alert');
    screen.removeAttribute('aria-valuenow');$('status').textContent=t;$('retry').hidden=!again;
  }
+function installViewerControls(html){
+ function edit(src,from,to){
+   const at=src.indexOf(from);
+   if(at<0||src.indexOf(from,at+from.length)!==-1)throw Error('Viewer version mismatch: '+from.slice(0,42));
+   return src.slice(0,at)+to+src.slice(at+from.length);
+ }
+ function script(key,bytes){
+   if(!['assets/site-walk.js','assets/interior-controls.js','assets/interior-render.js'].includes(key))return bytes;
+   let src=new TextDecoder().decode(bytes);
+   const patch=(a,b)=>{src=edit(src,a,b)};
+   if(key.endsWith('site-walk.js')){
+     patch('if(active&&!entry&&look===null)','if(active&&!entry&&look===null&&(e.pointerType==="touch"||(e.button===0&&(e.buttons&1))))');
+     patch('if(look?.id!==e.pointerId)return;',`if(!active||entry||look?.id!==e.pointerId)return;
+       if(e.pointerType!=='touch'&&!(e.buttons&1)){look=null;return;}`);
+     patch("function steer(e){",`for(const type of ['pointerup','pointercancel'])window.addEventListener(type,e=>{
+       if(look?.id===e.pointerId)look=null;
+     },true);
+     document.addEventListener('visibilitychange',()=>{if(document.hidden)reset()});
+     function steer(e){`);
+   }else if(key.endsWith('interior-controls.js')){
+     patch("nightButton.onclick=()=>{","nightButton.onclick=()=>{if(nightButton.disabled)return;");
+     patch('    enter();',"    chosen='main';toggleNight(true);");
+     patch("if(token===request&&pendingNight&&indoors)","if(token===request&&pendingNight&&indoors&&!night)");
+   }else{
+     patch("?'low':mobile?'medium':'high',active=", "?'low':mobile||initialTier()!=='high'?'medium':'high',active=");
+     patch('samples:Math.min(4,renderer.capabilities.maxSamples)','samples:Math.min(tier==="high"?4:2,renderer.capabilities.maxSamples)');
+     patch('mobile?1.25:1.5,tuning().dpr','mobile?1.15:1.5,tuning().dpr,Math.sqrt((tier==="high"?2800000:1450000)/Math.max(1,innerWidth*innerHeight))');
+     patch('if(display&&renderer.getPixelRatio()', 'if(!rehearsing&&display&&renderer.getPixelRatio()');
+     patch('if(renderer.getPixelRatio()!==state.dpr)', 'if(!rehearsing&&renderer.getPixelRatio()!==state.dpr)');
+     patch('async function prepareNight(){','async function prepareNight(permit=async()=>{}){');
+     patch('const batch=entries.slice(i,i+12)', 'await permit();const batch=entries.slice(i,i+12)');
+     patch('pending.push(renderer.compileAsync(slice,view,lightScene));',`const prior=renderer.getRenderTarget();
+          try{
+            if(composer)renderer.setRenderTarget(composer.readBuffer);
+            pending.push(renderer.compileAsync(slice,view,lightScene));
+          }finally{renderer.setRenderTarget(prior);}`);
+     patch('if(bloom){bloom.enabled=!mobile;bloom.setSize(Math.max(1,lastWidth/2),Math.max(1,lastHeight/2));}', 'if(bloom)bloom.enabled=!mobile;');
+     patch('if(bloom){bloom.enabled=s.bloom;bloom.setSize(lastWidth,lastHeight);}', 'if(bloom)bloom.enabled=s.bloom;');
+     patch('return {stats,prewarm,preloadProbes,prepareNight,changeScene,setNight,',`let rehearsing=false;
+     function rehearse(night,draw){
+       if(snapshot)return;
+       const wasActive=active,oldFade=fade,oldExposure=renderer.toneMappingExposure;
+       const target=renderer.getRenderTarget(),oldLayers=camera.layers.mask;
+       let scratch;
+       rehearsing=true;
+       try{
+         if(!active)transition(true,performance.now());
+         if(night)setNight(true);
+         if(composer)composer.renderToScreen=false;
+         else{scratch=new T.WebGLRenderTarget(64,64);renderer.setRenderTarget(scratch)}
+         draw();
+         if(composer)composer.render();else renderer.render(scene,camera);
+       }finally{
+         if(composer)composer.renderToScreen=true;
+         renderer.setRenderTarget(target);scratch?.dispose();
+         if(snapshot)setNight(false);
+         if(!wasActive&&active)transition(false,performance.now());
+         camera.layers.mask=oldLayers;
+         renderer.toneMappingExposure=oldExposure;fade=oldFade;
+         occlusionValid=false;rehearsing=false;invalidate();
+       }
+     }
+     return {stats,rehearse,prewarm,preloadProbes,prepareNight,changeScene,setNight,`);
+   }
+   return src;
+ }
+ // Only the hosted copy gets these interaction changes.
+ const a=html.indexOf("add('assets/asset-versions.js'"),b=html.indexOf('})();</scr'+'ipt><scr'+'ipt>window.WalkthroughEmbeddedAssets');
+ if(a<0||b<=a)throw Error('Asset section missing');
+ // Decode the large asset block before writing the document. Avoid retaining
+ // base64 copies in the viewer DOM and compiled script source.
+ const entries=[];
+ for(const line of html.slice(a,b).trim().split(/\r?\n/)){
+   const [,key,,type,,encoded]=line.split("'");
+   if(!key||!type||!encoded)throw Error('Missing asset');
+   const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(encoded):Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+   entries.push([key,type,bytes]);
+ }
+ globalThis.__viewerEntries=entries;
+ html=html.slice(0,a)+'/*assetSlot*/'+html.slice(b);
+ const patch=(a,b)=>{html=edit(html,a,b)};
+ patch('const a=Uint8Array.fromBase64?Uint8Array.fromBase64(encoded):Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));','const a=encoded;');
+ patch('let data=a;', 'let data=('+script.toString()+')(key,a);');
+ patch('function add(key,type,encoded){',edit.toString()+'\nfunction add(key,type,encoded){');
+ patch('connect(){document.querySelector(\'#walk-interior\').disabled=false;}', 'connect(){}');
+ patch('id="night-mode" type="button"','id="night-mode" disabled type="button"');
+ patch('id="walk-interior"', 'id="walk-interior" disabled');
+ patch('mobile?1.4:2));','mobile?1.25:1.5,Math.sqrt(2300000/Math.max(1,innerWidth*innerHeight))));');
+ patch('let entryWasMoving=false;',`let entryWasMoving=false;
+ const enterButton=document.getElementById('walk-interior'),darkButton=document.getElementById('night-mode');
+ const rules=document.createElement('style');rules.textContent='#walk-interior:disabled,#night-mode:disabled{background:#e4e5e4!important;color:#666b68!important;border-color:#c4c6c5!important;opacity:1!important;cursor:progress!important;box-shadow:none!important}#night-mode[aria-pressed=true]:enabled{background:#202124!important;color:#fff!important}';document.head.append(rules);
+ function waitFor(b,waiting,message){
+   b.disabled=waiting;b.setAttribute('aria-disabled',String(waiting));
+   b.setAttribute('aria-busy',String(waiting));b.title=waiting?message:'';
+ }
+ let dayDone=walk.indoors,nightDone=interiorRender.night;
+ function gates(){
+   waitFor(enterButton,!walk.indoors&&!dayDone,'Preparing the interior');
+   waitFor(darkButton,!interiorControls.night&&(!nightDone||walk.entering),'Preparing night lighting');
+ }
+ gates();
+ let lastInput=-Infinity;
+ for(const type of ['pointerdown','wheel','keydown','pointermove'])window.addEventListener(type,e=>{
+   if(type!=='pointermove'||e.buttons)lastInput=performance.now();
+ },{passive:true,capture:true});
+ async function quiet(){
+   const deadline=performance.now()+1200;
+   while(walk.entering||anim||(performance.now()<deadline&&performance.now()-Math.max(lastInput,lastTravel)<260))await new Promise(r=>setTimeout(r,85));
+ }
+ async function drained(){
+   const gpu=renderer.getContext(),f=gpu.fenceSync(gpu.SYNC_GPU_COMMANDS_COMPLETE,0);
+   gpu.flush();
+   if(!f)throw Error('Graphics context unavailable');
+   try{
+     let state;
+     do{await new Promise(requestAnimationFrame);state=gpu.clientWaitSync(f,0,0)}while(state===gpu.TIMEOUT_EXPIRED);
+     if(state===gpu.WAIT_FAILED)throw Error('Graphics preparation failed');
+   }finally{gpu.deleteSync(f)}
+ }
+ async function primeView(night){
+   await quiet();
+   const old=camera.clone(),active=interiorRender.active;
+   try{
+     if(!active){
+       camera.position.copy(night?interiorWalk.inside:interiorWalk.outside);camera.position.y+=1.65;
+       camera.lookAt(interiorWalk.aim.clone().setY(camera.position.y));camera.fov=58;camera.near=.05;
+       camera.updateProjectionMatrix();camera.updateMatrixWorld(true);
+     }
+     withInteriorBatches(()=>interiorRender.rehearse(night,()=>polish(true,night,performance.now())));
+   }finally{
+     camera.copy(old);camera.updateMatrixWorld(true);
+     polish(active,interiorRender.night,performance.now());needsFrame=true;
+   }
+   await drained();
+ }
+ async function warmControls(){
+   if(!dayDone){await primeView(false);dayDone=true;gates()}
+   if(!nightDone){
+     await new Promise(r=>setTimeout(r,350));await quiet();
+     await interiorRender.prepareNight(quiet);
+     await primeView(true);nightDone=true;gates();
+   }
+ }
+ let lastShadow=-Infinity,shadowDue=false;`);
+ patch('entryWasMoving=walk.entering;WalkthroughInteriorStyles.setBusy(entryWasMoving);','entryWasMoving=walk.entering;WalkthroughInteriorStyles.setBusy(entryWasMoving);gates();');
+ patch('interiorRender?.geometryMoved();renderer.shadowMap.needsUpdate=true;needsFrame=true;',`interiorRender?.geometryMoved();shadowDue=true;needsFrame=true;}
+ if(shadowDue&&(t-lastShadow>92||!needsFrame)){renderer.shadowMap.needsUpdate=true;lastShadow=t;shadowDue=false;needsFrame=true;`);
+ patch("interiorRender.prepareNight().catch(error=>console.warn('Night preparation:',error));",`warmControls().catch(async error=>{
+   console.warn('Preparing controls',error);await new Promise(r=>setTimeout(r,1400));await warmControls()
+ }).catch(error=>{
+   console.error(error);for(const b of [enterButton,darkButton])if(b.disabled){b.title='Unable to prepare. Reload to retry.';b.setAttribute('aria-busy','false')}
+ });`);
+ patch('WalkthroughInteriorStyles.warmRemaining();','// Load alternate finishes on selection to keep GPU memory available for movement.');
+ return html.replace('/*assetSlot*/','for(const item of window.__viewerEntries)add(...item);delete window.__viewerEntries;');
+}
+
  const code=location.hash.slice(1).split('&')[0];
  if(!/^[a-zA-Z0-9_-]{43}$/.test(code)){
   stop('Use the complete link from Talamh 3D to open this home. Include everything after the # sign.',false);return;
@@ -150,7 +306,7 @@ window.addEventListener('hashchange',refreshSharedView);
   progress(.29);
   const pipe=new Blob(buffers).stream().pipeThrough(new DecompressionStream('gzip'));
   buffers.length=0;
-  const html=await new Response(pipe).text();
+  const html=installViewerControls(await new Response(pipe).text());
   if(!html.startsWith('<!DOCTYPE html>'))throw Error('Unexpected format');
   // Only adapt the share handler and saved-view restore in the hosted copy.
   // During entry the camera can be over the threshold, outside the interior walk mesh.
