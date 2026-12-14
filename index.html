@@ -24,8 +24,12 @@ small{font-size:13px;color:#57716b}button{background:#154c40;color:white;border:
 <p id="status" role="status">Preparing your walkthrough…</p>
 <div class="track" id="track"><div id="load"></div></div><small id="meter"></small>
 <button hidden id="retry" onclick="location.reload()">Try again</button>
+<button hidden id="copy">Copy full link</button>
+<p id="tip" aria-live="polite"></p>
 <noscript>Enable JavaScript to walk through this home.</noscript>
 </main><script>
+function refreshSharedView(){ location.reload() }
+window.addEventListener('hashchange',refreshSharedView);
 (async()=>{
  const $=s=>document.getElementById(s),say=t=>{$('status').textContent=t};
  function stop(t,again){say(t);$('track').hidden=true;$('meter').hidden=true;$('retry').hidden=!again;}
@@ -33,7 +37,28 @@ small{font-size:13px;color:#57716b}button{background:#154c40;color:white;border:
  if(!/^[a-zA-Z0-9_-]{43}$/.test(code)){
   stop('Use the complete link from Talamh 3D to open this home. Include everything after the # sign.',false);return;
  }
- if(!window.crypto?.subtle||!window.DecompressionStream){stop('Please open the link in an up-to-date version of Chrome, Safari, Edge or Firefox.',false);return}
+ function compatibility(message){
+   stop(message,true);
+   const copy=$('copy');copy.hidden=false;
+   copy.onclick=async()=>{
+     try {await navigator.clipboard.writeText(location.href);$('tip').textContent='Link copied. Paste it into your browser’s address bar.'}
+     catch {window.prompt('Copy the full walkthrough link',location.href)}
+   };
+ }
+ if(!window.crypto?.subtle||!window.DecompressionStream){compatibility('Open this link in a current version of Safari, Chrome, Edge or Firefox.');return}
+ // Check the renderer before transferring the model. Release the small test context immediately.
+ function supports3D(){
+   try {
+     const canvas=document.createElement('canvas');canvas.width=canvas.height=2;
+     const gl=canvas.getContext('webgl2');
+     if(!gl || gl.isContextLost())return false;
+     gl.getExtension('WEBGL_lose_context')?.loseContext();
+     return true;
+   }catch{return false}
+ }
+ if(!supports3D()){
+   compatibility('This browser couldn’t start WebGL 2. Copy the full link and open it directly in Safari or Chrome on a device with 3D graphics enabled.');return;
+ }
  const files=[["coast-1.bin", 5826865], ["coast-2.bin", 5826866], ["coast-3.bin", 5826866], ["coast-4.bin", 5826866], ["coast-5.bin", 5826866], ["coast-6.bin", 5826866]],sizes=files.map(()=>0),sum=files.reduce((s,f)=>s+f[1],0),buffers=[];
  const update=()=>{const n=sizes.reduce((a,b)=>a+b,0);$('load').style.width=(n/sum*99)+'%';$('meter').textContent=(n/1e6).toFixed(1)+' of '+(sum/1e6).toFixed(1)+' MB'};
  try{
@@ -65,8 +90,28 @@ small{font-size:13px;color:#57716b}button{background:#154c40;color:white;border:
   buffers.length=0;
   const html=await new Response(pipe).text();
   if(!html.startsWith('<!DOCTYPE html>'))throw Error('Unexpected format');
-  const viewer=html.replace('url.hash=new URLSearchParams({view:',"url.hash=location.hash.slice(1).split('&')[0]+'&'+new URLSearchParams({view:");
+  // Only adapt the share handler and saved-view restore in the hosted copy.
+  // During entry the camera can be over the threshold, outside the interior walk mesh.
+  function arrivalView(){
+    const end=interiorWalk.inside,start=interiorWalk.outside,look=interiorWalk.aim;
+    const y=end.y+1.65;
+    return {p:[end.x,y,end.z],t:[end.x+look.x-start.x,y,end.z+look.z-start.z]};
+  }
+  const at=html.lastIndexOf('share.onclick=async()=>');
+  if(at<0)throw Error('Missing view controls');
+  let tail=html.slice(at);
+  const apply=(needle,replacement)=>{
+    const pos=tail.indexOf(needle);
+    if(pos<0||pos!==tail.lastIndexOf(needle))throw Error('Unexpected viewer version');
+    tail=tail.slice(0,pos)+replacement+tail.slice(pos+needle.length);
+  };
+  apply('if(originalViewer){',"if(walk.entering){Object.assign(state,arrivalView());state.openDoors=state.openDoors.filter(id=>id!==interiorWalk.entryDoor)} if(originalViewer){");
+  apply('url.hash=new URLSearchParams({view:',"url.hash=location.hash.slice(1).split('&')[0]+'&'+new URLSearchParams({view:");
+  // Older links from mid-entry must not queue a walk animation before the first frame.
+  apply("walk.toggle(true,null,'interior');","camera.position.fromArray(V.p1.p);controls.target.copy(V.p1.t);camera.fov=fitFov(V.p1.f);interiorWalk.setOpen(interiorWalk.entryDoor,false);interiorWalk.update(1);walk.toggle(true,arrivalView(),'interior');");
+  const viewer=html.slice(0,at)+arrivalView.toString()+'\n'+tail;
   document.open();document.write(viewer);document.close();
+  window.addEventListener('hashchange',refreshSharedView);
  }catch(e){if($('track'))stop(e.name==='OperationError'?'This link could not unlock the home. Open the full original link.':'The walkthrough did not finish loading. Check your connection and try again.',e.name!=='OperationError')}
 })();
 </script></body></html>

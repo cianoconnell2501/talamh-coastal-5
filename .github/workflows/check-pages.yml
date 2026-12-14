@@ -18,8 +18,13 @@ jobs:
           while read -r filename expected; do
             url="$base$filename"
             if [[ "$filename" == index.html ]]; then url="$base"; fi
-            curl --fail --silent --show-error --retry 3 --retry-all-errors --max-time 40 --proto '=https' "$url" -o "$filename"
-            actual=$(git hash-object "$filename")
+            # Pages and the verification job may start at the same time.
+            for attempt in {1..18}; do
+              curl --fail --silent --show-error --retry 2 --retry-all-errors --max-time 40 --proto '=https' "$url" -o "$filename"
+              actual=$(git hash-object "$filename")
+              if [[ "$actual" == "$expected" || "$filename" != index.html ]]; then break; fi
+              sleep 8
+            done
             test "$actual" = "$expected"
             echo "OK $filename"
           done <<'EXPECTED'
@@ -29,5 +34,5 @@ jobs:
           coast-4.bin 5e5747d349cb32bdcdfd7d17fb3bc25ebb113615
           coast-5.bin caf1305c6dbcc08ab03bd1d5ef0743544f913a8e
           coast-6.bin aa94e1f1d05f199b6907797eb88a4ea1904a20b0
-          index.html e28a183b0035c7b2d204e7d365c0c06262c8c26e
+          index.html c91172d8a3f030cafd018dc36ddddfe5e061791a
           EXPECTED
