@@ -122,6 +122,17 @@ function installViewerControls(html){
      patch("?'low':mobile?'medium':'high',active=", "?'low':mobile||initialTier()!=='high'?'medium':'high',active=");
      patch('samples:Math.min(4,renderer.capabilities.maxSamples)','samples:Math.min(tier==="high"?4:2,renderer.capabilities.maxSamples)');
      patch('mobile?1.25:1.5,tuning().dpr','mobile?1.15:1.5,tuning().dpr,Math.sqrt((tier==="high"?2800000:1450000)/Math.max(1,innerWidth*innerHeight))');
+     patch('function configureShadow(){',`let previewMap=null,detailMap=null;
+   function previewSun(next){
+     if(next===solarPreview)return;
+     const sh=sun.shadow;
+     if(next){detailMap=sh.map;sh.map=previewMap}
+     else{previewMap=sh.map;sh.map=detailMap;detailMap=null}
+     solarPreview=next;configureShadow();invalidate();
+   }
+   function configureShadow(){`);
+     patch('Math.min(renderer.capabilities.maxTextureSize,tuning().shadowSize)', 'Math.min(renderer.capabilities.maxTextureSize,solarPreview?1024:tuning().shadowSize)');
+     patch('solarPreview=scrubbing;', 'previewSun(Boolean(active&&inside&&!snapshot&&scrubbing));');
      patch('if(display&&renderer.getPixelRatio()', 'if(!rehearsing&&display&&renderer.getPixelRatio()');
      patch('if(renderer.getPixelRatio()!==state.dpr)', 'if(!rehearsing&&renderer.getPixelRatio()!==state.dpr)');
      patch('async function prepareNight(){','async function prepareNight(permit=async()=>{}){');
@@ -247,6 +258,77 @@ function installViewerControls(html){
  }).catch(error=>{
    console.error(error);for(const b of [enterButton,darkButton])if(b.disabled){b.title='Unable to prepare. Reload to retry.';b.setAttribute('aria-busy','false')}
  });`);
+ // Keep the frame geometry in the shadow pass. Only the clear panes transmit daylight.
+ patch('const interiorShell=createWalkthroughShellBatches',`const clearPanes=new Set([M.glass,...Object.values(facadeGlass)]);
+ function isPaneMaterial(m){
+   if(!m)return false;
+   const tag=[m.name,m.userData?.finishKey,m.userData?.windowPart].join(' ').toLowerCase();
+   return clearPanes.has(m)||m.transmission>0||/(^|[^a-z])(glass|glazing|glazed)([^a-z]|$)/.test(tag);
+ }
+ function allowDaylight(){
+   house.traverse(o=>{
+     if(!o.isMesh||!o.castShadow)return;
+     const ms=Array.isArray(o.material)?o.material:[o.material];
+     if(o.userData.roofGlazing||o.userData.windowPart==='glass'||o.name==='Glass'||ms.every(isPaneMaterial))o.castShadow=false;
+   });
+   renderer.shadowMap.needsUpdate=true;
+ }
+ allowDaylight();
+ const interiorShell=createWalkthroughShellBatches`);
+ patch('const polish=deanLighting',`allowDaylight();
+ geometryBatches.ready.then(allowDaylight);
+ window.addEventListener('walkthrough-interior-style',allowDaylight);
+ const polish=deanLighting`);
+ patch('if(!solarQueued)return;',`if(!solarQueued)return;
+ // The thumb and time always follow input. Coalesce obsolete lighting jobs.
+ const now=performance.now();
+ if(draggingTime&&interiorRender?.active&&now-lastSunDraw<32)return;
+ lastSunDraw=now;`);
+ patch('function scheduleSolar(){solarQueued=true;}',`let lastSunDraw=-Infinity;
+ function scheduleSolar(){
+   readout.value=clockText(+clock.value);
+   clock.setAttribute('aria-valuetext',readout.value+' '+houseData.site.sun.timeLabel);
+   solarQueued=true;
+ }`);
+ const start=html.indexOf("clock.addEventListener('pointerdown'"),end=html.indexOf('playSun.onclick=',start);
+ if(start<0||end<=start)throw Error('Missing clock');
+ patch(html.slice(start,end),`let sliderPointer=null,sliderBox;
+ clock.style.touchAction='none';clock.style.cursor='pointer';
+ function moveTime(e){
+   if(e.pointerId!==sliderPointer)return;
+   const ratio=Math.max(0,Math.min(1,(e.clientX-sliderBox.left-8)/Math.max(1,sliderBox.width-16)));
+   const v=Math.round(+clock.min+(clock.max-clock.min)*ratio);
+   if(v!==+clock.value){clock.value=v;scheduleSolar()}
+ }
+ function finishSlider(e){
+   if(sliderPointer===null||e?.pointerId!=null&&e.pointerId!==sliderPointer)return;
+   if(e?.type==='pointerup')moveTime(e);
+   const id=sliderPointer;sliderPointer=null;draggingTime=false;
+   if(clock.hasPointerCapture(id))clock.releasePointerCapture(id);
+   scheduleSolar();needsFrame=true;
+ }
+ clock.addEventListener('pointerdown',e=>{
+   if(e.button!==0||sliderPointer!==null||!e.isPrimary||sunPanel.inert)return;
+   e.preventDefault();stopSun();clock.focus({preventScroll:true});
+   sliderPointer=e.pointerId;sliderBox=clock.getBoundingClientRect();draggingTime=true;
+   if(e.isTrusted)clock.setPointerCapture(e.pointerId);
+   moveTime(e);
+ });
+ window.addEventListener('pointermove',e=>{
+   if(e.pointerId!==sliderPointer)return;
+   if(e.pointerType==='mouse'&&!(e.buttons&1)){finishSlider(e);return}
+   moveTime(e);
+ },true);
+ for(const type of ['pointerup','pointercancel'])window.addEventListener(type,finishSlider,true);
+ clock.addEventListener('lostpointercapture',finishSlider);
+ window.addEventListener('blur',()=>finishSlider());
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)finishSlider()});
+ sunPanel.addEventListener('toggle',()=>{if(!sunPanel.open)finishSlider()});
+ clock.oninput=()=>{stopSun();scheduleSolar()};
+ clock.onchange=()=>scheduleSolar();
+ `);
+ patch('||needsFrame||draggingTime||flying||','||needsFrame||flying||');
+ patch('while(walk.entering||anim||','while(draggingTime||walk.entering||anim||');
  patch('WalkthroughInteriorStyles.warmRemaining();','// Load alternate finishes on selection to keep GPU memory available for movement.');
  return html.replace('/*assetSlot*/','for(const item of window.__viewerEntries)add(...item);delete window.__viewerEntries;');
 }

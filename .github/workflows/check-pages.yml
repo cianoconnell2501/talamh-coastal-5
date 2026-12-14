@@ -34,6 +34,8 @@ jobs:
           coast-4.bin 5e5747d349cb32bdcdfd7d17fb3bc25ebb113615
           coast-5.bin caf1305c6dbcc08ab03bd1d5ef0743544f913a8e
           coast-6.bin aa94e1f1d05f199b6907797eb88a4ea1904a20b0
-          index.html 8ce09e41f77d8cd2447b693162512b4d52e690ed
-          index.html?v=8ce09e41 8ce09e41f77d8cd2447b693162512b4d52e690ed
+          index.html 03e586f0179b6be90fb5025d757139f24c8929df
+          index.html?v=03e586f0 03e586f0179b6be90fb5025d757139f24c8929df
+          index.html?v=8ce09e41 03e586f0179b6be90fb5025d757139f24c8929df
+          index.html?v=2a491288 03e586f0179b6be90fb5025d757139f24c8929df
           EXPECTED
